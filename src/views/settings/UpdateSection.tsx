@@ -9,6 +9,7 @@ import FlashBar from "../../components/FlashBar";
 import Scramble from "../../components/Scramble";
 import { centreOf, motionOff, type Point } from "../../lib/fx";
 import { splitAroundCount } from "../../lib/format";
+import { lastSeenVersion, rememberVersion } from "../../lib/prefs";
 import { downloadPercent, releasePageUrl, RELEASES_URL } from "../../lib/update";
 
 type Phase =
@@ -263,12 +264,19 @@ export default function UpdateSection({ currentVersion }: { currentVersion: stri
 
   const open = (url: string) => void openUrl(url).catch(() => {});
 
+  // C197: the first look at this line after an update, the number settles from
+  // the version it showed last into the new one. This line is the only place
+  // the app shows its own version (D180).
+  const [shownBefore] = useState(lastSeenVersion);
+  useEffect(() => rememberVersion(currentVersion), [currentVersion]);
+
   return (
     <>
       <div className="settings-row">
         <div className="sr-body">
           <div className="sr-desc">
-            Agent NextUp · {t("common.version")} {currentVersion}
+            Agent NextUp · {t("common.version")}{" "}
+            <Scramble value={currentVersion} initial={shownBefore ?? undefined} durationMs={760} />
           </div>
           <div className="sr-desc muted">{t("update.hint")}</div>
         </div>

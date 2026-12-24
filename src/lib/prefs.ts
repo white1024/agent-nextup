@@ -290,14 +290,14 @@ export function setTeamSkin(skin: TeamSkin): void {
   applyTeamSkin(skin);
 }
 
-// ── The version this machine last ran (C197) ────────────────────────────────
+// ── The version last shown on this machine (C197) ───────────────────────────
 
 const LAST_VERSION_KEY = "nextup-last-version";
 
 /**
- * The app version seen the last time the app ran here, or null on a first run.
- * After an update the sidebar's version number settles from this one into the
- * new one (C197); every other start shows it as is.
+ * The app version Settings → About showed last, or null when it never has.
+ * The first time it is opened after an update, the number settles from this one
+ * into the new one (C197); every other time it shows as is.
  */
 export function lastSeenVersion(): string | null {
   return readJson<string | null>(LAST_VERSION_KEY, null);

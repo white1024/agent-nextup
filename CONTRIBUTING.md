@@ -29,13 +29,14 @@ if you need the reasoning behind one, open an issue and ask.
 
 ## Getting set up
 
-You need **rustup**, **pnpm**, and the
+You need **rustup**, **Node.js 22.12 or newer**, **pnpm**, and the
 [Tauri v2 prerequisites](https://v2.tauri.app/start/prerequisites/) for your OS
-(on Windows that is WebView2, which ships with Windows 11). Both runtimes are
-pinned and fetched for you: Rust by `rust-toolchain.toml` (rustup installs that
-version the first time you build here), Node by `use-node-version` in `.npmrc`
-(pnpm downloads it) — whatever versions you have installed do not matter. CI
-builds with the same Rust; raising it is a commit of its own.
+(on Windows that is WebView2, which ships with Windows 11). Rust is pinned and
+fetched for you by `rust-toolchain.toml`: rustup installs that version the first
+time you build here, whatever you have installed. CI builds with the same Rust;
+raising it is a commit of its own. Node is only half pinned: pnpm 10 and older
+read `use-node-version` in `.npmrc` and download it, while pnpm 11 dropped that
+setting and runs the Node you have. CI builds with Node 24.
 
 ```bash
 pnpm install
@@ -97,7 +98,7 @@ checked mechanically:
 
 | Folder | What belongs there | Enforced |
 |---|---|---|
-| `lib/` | plain modules: formatting, the ledger's display rules, the notification model, the auto-delivery sweep, the shared motion plumbing (page transitions, list motion) | no React, no `@tauri-apps` import, no UI imports |
+| `lib/` | plain modules: formatting, the ledger's display rules, the notification model, the auto-delivery sweep, link detection in terminal output, the shared motion plumbing (page transitions, list motion) | no React, no `@tauri-apps` import, no UI imports |
 | `hooks/` | React hooks shared across screens | may not import a component, `shell/`, or a screen |
 | `components/` | pieces that **more than one** screen uses | may not import `shell/` or `views/` |
 | `shell/` | the persistent app shell's own parts: boot splash, the sidebar's project categories, workspace switcher, command palette, toast layer, error boundary | only `App.tsx` may import them |
@@ -138,7 +139,9 @@ vitest runs in the node environment with no jsdom, so unit tests cover the pure
 modules in `lib/`, pure helpers wherever they live, and these cross-cutting guards:
 
 - `layering.test.ts` — the folder rules above
-- `styles.test.ts` — every `var(--x)` resolves
+- `styles.test.ts` — every `var(--x)` resolves, and a few rules that break
+  without any error stay as they are: an ellipsis on a flex container, the
+  terminal pane's geometry and punctuation spacing, the hub rings
 - `boot.test.ts` — `index.html` is the one file that runs before the bundle
   loads, so it has to restate a few token values, storage keys, command names,
   the brand mark and the splash timings; this test checks each restatement

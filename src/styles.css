@@ -1283,7 +1283,8 @@ code {
   flex: none;
 }
 
-/* The foot: agent activity, the palette entry, the version. */
+/* The foot: agent activity and the palette entry. No version number here
+   (D180): it is under Settings → About, so pictures of the app do not carry it. */
 .sidebar-foot {
   flex: none;
   display: flex;
@@ -1301,15 +1302,6 @@ code {
   font-family: var(--mono);
   font-size: 10.5px;
   font-weight: 600;
-  line-height: 1;
-}
-
-.side-ver {
-  padding: var(--s-1) var(--s-2h);
-  color: var(--text-3);
-  font-family: var(--mono);
-  font-size: 11px;
-  font-weight: 500;
   line-height: 1;
 }
 
@@ -16134,8 +16126,21 @@ option {
   visibility: hidden;
 }
 
+/* text-spacing-trim: Chromium trims full-width CJK punctuation by default
+   (`normal`), and it does so differently in the two places xterm's DOM
+   renderer looks at a glyph: alone in the measuring span, and in context in a
+   row. The measured and the drawn widths disagree for full-width parentheses,
+   corner brackets, exclamation and question marks and the ellipsis; the
+   letter-spacing xterm derives to fit them to two cells comes out about
+   half an em too large, and every such glyph pushes the rest of its row right.
+   Measured 2026-12-06 in Edge at 100/125/150 % and 13/14 px: 12–41 px of drift
+   on a line of ordinary Chinese prose, gone at `space-all` in every case. The
+   drift is what made mouse selection highlight cells to one side of the text it
+   was dragged across, and what pushed the end of a long line out past the
+   pane's right edge (reported together that day). src/styles.test.ts guards it. */
 .term-pane .xterm {
   height: 100%;
+  text-spacing-trim: space-all;
 }
 
 /* Rows are whole, so the pane almost always has a sub-row remainder along the

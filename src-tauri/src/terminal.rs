@@ -565,6 +565,17 @@ impl TerminalManager {
         metas
     }
 
+    /// The directory a session was launched in — what a relative path in its
+    /// output is taken to be relative to (D178). The CLI may `cd` elsewhere
+    /// later; agent CLIs print paths relative to where they started.
+    pub fn root_of(&self, id: u64) -> Result<PathBuf> {
+        let sessions = self.lock();
+        let session = sessions
+            .get(&id)
+            .ok_or_else(|| NextUpError::NotFound(format!("terminal session {id} not found")))?;
+        Ok(PathBuf::from(&session.meta.root))
+    }
+
     pub fn read_buffer(&self, id: u64) -> Result<TerminalBuffer> {
         let sessions = self.lock();
         let session = sessions

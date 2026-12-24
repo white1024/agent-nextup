@@ -55,7 +55,7 @@ import {
 import { useRecentWorkspaces, useToasts } from "./hooks";
 import { useWorkspaceNotifications } from "./hooks/useWorkspaceNotifications";
 import { usePulse } from "./hooks/anim";
-import { lastSeenVersion, markConnected, rememberVersion } from "./lib/prefs";
+import { markConnected } from "./lib/prefs";
 import ToastStack from "./shell/ToastStack";
 import CommandPalette, { type Command } from "./shell/CommandPalette";
 import { QuickNoteModal } from "./components/QuickNote";
@@ -293,12 +293,6 @@ export default function App() {
       strength table governs four known event kinds, and funnelling arbitrary
       errors through it would empty that table of meaning (D62). */
   const [actionError, setActionError] = useState<string | null>(null);
-  // The version the last run on this machine had (C197), read once per start.
-  const versionBefore = useRef<string | null>(lastSeenVersion());
-  const appVersion = status?.appVersion;
-  useEffect(() => {
-    if (appVersion !== undefined) rememberVersion(appVersion);
-  }, [appVersion]);
 
   const refresh = useCallback(async () => {
     try {
@@ -1144,14 +1138,6 @@ export default function App() {
             <span className="cmdk-open-label">{t("cmdk.label")}</span>
             <kbd>{SHORTCUT_HINT.palette}</kbd>
           </button>
-          {/* C197: after an update, the number settles from the old version
-              into the new one — once, on the first start of the new version. */}
-          <Scramble
-            className="side-ver"
-            value={`v${status.appVersion}`}
-            initial={versionBefore.current === null ? undefined : `v${versionBefore.current}`}
-            durationMs={760}
-          />
         </div>
       </aside>
 

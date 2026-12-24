@@ -28,8 +28,8 @@ export default function Scramble({
   /**
    * What the text was before this element existed. When it differs from
    * `value`, the first render settles too — a result that has just been
-   * fetched (C196's version) or a version that changed across a restart
-   * (C197). Without it the first value simply shows.
+   * fetched (C196's version) or a version that changed since it was last
+   * shown (C197). Without it the first value simply shows.
    */
   initial?: string;
   /**

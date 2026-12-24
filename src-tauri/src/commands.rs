@@ -1645,6 +1645,22 @@ pub async fn terminal_read_buffer(
     blocking(move || mgr.read_buffer(id)).await
 }
 
+/// Which path-shaped strings from a session's output name something that
+/// exists, resolved against the directory that session was launched in
+/// (D178). One answer per candidate: the absolute path, or `None` when it does
+/// not exist or could name the network — term_paths.rs says why that is
+/// refused before the filesystem is asked. Called on hover, so the view can
+/// underline only real paths; the click is the opener plugin's reveal.
+#[tauri::command]
+pub async fn terminal_resolve_paths(
+    terminals: tauri::State<'_, TerminalState>,
+    id: u64,
+    candidates: Vec<String>,
+) -> CmdResult<Vec<Option<String>>> {
+    let mgr = terminals.0.clone();
+    blocking(move || Ok(crate::term_paths::resolve(&mgr.root_of(id)?, &candidates))).await
+}
+
 /// Mark a session as (not) rendered in a pop-out window (B16-C). Broadcasts
 /// `terminal://sessions` so both the main and pop-out windows reload — the
 /// main view swaps between a live pane and a "Popped out" placeholder.

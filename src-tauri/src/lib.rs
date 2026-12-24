@@ -1,6 +1,7 @@
 mod commands;
 mod git;
 mod mcp_deploy;
+mod term_paths;
 mod terminal;
 mod titlebar;
 mod update;
@@ -179,6 +180,7 @@ pub fn run() {
             commands::terminal_close,
             commands::terminal_list,
             commands::terminal_read_buffer,
+            commands::terminal_resolve_paths,
             commands::terminal_shutdown,
             commands::terminal_set_popped_out,
             commands::agent_catalog_list,

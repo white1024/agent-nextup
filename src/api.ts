@@ -233,6 +233,11 @@ export const api = {
   terminalClose: (id: number) => invoke<void>("terminal_close", { id }),
   terminalList: () => invoke<TerminalSessionMeta[]>("terminal_list"),
   terminalReadBuffer: (id: number) => invoke<TerminalBuffer>("terminal_read_buffer", { id }),
+  /** Which path-shaped strings from a session's output exist, resolved
+   *  against its launch directory (D178): the absolute path or null, one per
+   *  candidate. */
+  terminalResolvePaths: (id: number, candidates: string[]) =>
+    invoke<(string | null)[]>("terminal_resolve_paths", { id, candidates }),
   terminalShutdown: () => invoke<void>("terminal_shutdown"),
 
   /** Quit the app. Never destroy the window to quit — see quit_app's doc

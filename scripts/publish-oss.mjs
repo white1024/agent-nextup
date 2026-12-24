@@ -86,6 +86,14 @@ const LEAK_ALLOWED = [];
 const CJK_ALLOWED = [
   { path: "src/i18n.ts", why: "the zh-TW language resources themselves" },
   { path: "src/views/settings/index.tsx", why: "the language switcher's own zh-TW label" },
+  {
+    path: "src/lib/termLinks.test.ts",
+    why: "CJK is the subject: a URL or a path run straight into Chinese prose and full-width punctuation",
+  },
+  {
+    path: "src/lib/termPathLinks.test.ts",
+    why: "CJK is the subject: double-width characters are what the string-to-cell mapping has to get right",
+  },
   { path: "src-tauri/src/terminal.rs", why: "CJK is the subject of the UTF-8 boundary tests" },
   { path: "crates/nextup-mcp/src/hub.rs", why: "CJK is the subject of the 500-character clamp test" },
   {

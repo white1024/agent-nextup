@@ -145,6 +145,16 @@ describe("terminal pane geometry", () => {
     );
   });
 
+  /* Chromium's default CJK punctuation trimming makes xterm's measured glyph
+   * width disagree with the drawn one, and every full-width bracket or quote
+   * then shifts the rest of its row right — selection lands beside the text and
+   * line ends are pushed out of the pane (2026-12-06; the rule's comment has
+   * the measurements). Nothing on screen points at a CSS property, which is
+   * why this is held mechanically. */
+  it("turns off CJK punctuation trimming inside the terminal", () => {
+    expect(ruleBody(css, ".term-pane .xterm")).toMatch(/text-spacing-trim:\s*space-all/);
+  });
+
   /* TERM_THEME is xterm's own options object and cannot read CSS, so the
    * surface colours exist twice. Nothing renders wrong if they drift — the two
    * halves of the same dark surface just stop matching, which reads as a

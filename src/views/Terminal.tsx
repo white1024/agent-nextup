@@ -5,8 +5,10 @@ import { emit, listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { WebviewWindow } from "@tauri-apps/api/webviewWindow";
+import { openUrl, revealItemInDir } from "@tauri-apps/plugin-opener";
 import { Terminal as XTerm } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
+import { WebLinksAddon } from "@xterm/addon-web-links";
 import "@xterm/xterm/css/xterm.css";
 
 import { api, errorMessage } from "../api";
@@ -19,6 +21,8 @@ import InfoTip from "../components/InfoTip";
 import TermCard, { retractErrorThen } from "../components/TermCard";
 import { IconPlay, IconPopout, IconStopSquare, IconX } from "../components/icons";
 import { motionOff } from "../lib/fx";
+import { TERM_URL_REGEX, linkTarget } from "../lib/termLinks";
+import { PathLinkProvider } from "../lib/termPathLinks";
 import { viewSwap } from "../lib/listMotion";
 import {
   TERMINAL_FONT_DEFAULT,
@@ -721,6 +725,46 @@ export function TerminalPane({
     });
     const fit = new FitAddon();
     term.loadAddon(fit);
+
+    // Links (lib/termLinks.ts says why both kinds need wiring). A click opens
+    // the system browser — unless the press started a selection: xterm
+    // activates a link whenever the button goes down and up on the *same*
+    // link, so dragging across part of a URL to copy it would also open it.
+    // Hovering puts the real target in the pane's tooltip, because an OSC 8
+    // link's visible text is whatever the program chose to print.
+    // Fire-and-forget: a failure (no default browser) has no better place to
+    // surface than the click that caused it, and that click is over.
+    const follow = (_ev: MouseEvent, uri: string) => {
+      const target = linkTarget(uri);
+      if (target === null || term.hasSelection()) return;
+      void openUrl(target).catch(() => {});
+    };
+    const showTarget = (_ev: MouseEvent, uri: string) => {
+      node.title = uri;
+    };
+    const hideTarget = () => {
+      node.removeAttribute("title");
+    };
+    term.options.linkHandler = { activate: follow, hover: showTarget, leave: hideTarget };
+    term.loadAddon(
+      new WebLinksAddon(follow, { urlRegex: TERM_URL_REGEX, hover: showTarget, leave: hideTarget }),
+    );
+    // File paths (D178): underlined only once the backend says they exist, and
+    // a click reveals the item in the file manager — selects it, never opens
+    // it, so a printed `payload.exe` is as safe to click as a folder. Same
+    // drag-to-select rule and tooltip as the URLs above.
+    const pathLinks = new PathLinkProvider(term, {
+      resolve: (queries) => api.terminalResolvePaths(meta.id, queries),
+      activate: (_ev, target) => {
+        if (term.hasSelection()) return;
+        void revealItemInDir(target).catch(() => {});
+      },
+      hover: (_ev, target) => {
+        node.title = target;
+      },
+      leave: hideTarget,
+    });
+    const pathLinkReg = term.registerLinkProvider(pathLinks);
     // Whatever node this is, it must have no padding: FitAddon derives the row
     // count from its *border box* and only ever subtracts the terminal
     // element's own padding, so padding here silently becomes extra rows
@@ -827,6 +871,8 @@ export function TerminalPane({
       void unlisten.then((f) => f());
       onData.dispose();
       onResize.dispose();
+      pathLinks.dispose();
+      pathLinkReg.dispose();
       term.dispose();
       termRef.current = null;
       fitRef.current = null;
