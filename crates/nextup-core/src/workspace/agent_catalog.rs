@@ -1,17 +1,24 @@
 //! App-level agent CLI catalog (D50): which terminal-launchable agent CLIs
 //! exist, at `~/.nextup/agents.json`.
 //!
-//! Presets (claude / codex / gemini) are compiled in and immutable — the
-//! file stores only custom entries (name + command + args), mirroring the
+//! Presets (Claude Code, Codex, Antigravity, …) are compiled in and immutable
+//! — the file stores only custom entries (name + command + args), mirroring the
 //! template split (D43: built-ins read-only, customs on disk). `installed`
 //! is *computed* at read time by a PATH probe, never stored: whether a CLI
 //! exists is a property of the machine, not of the catalog.
+//!
+//! The PATH to probe is an argument, never `std::env::var("PATH")` (D181).
+//! A process's own PATH is frozen when it starts, and on macOS an app opened
+//! from the Finder is not even given the user's: it gets the four system
+//! directories. Knowing the real one is the desktop shell's job
+//! (`src-tauri/src/launch_env.rs`); this crate only walks what it is handed.
 //!
 //! This catalog only feeds the embedded terminal's launch menu. It is not a
 //! trust surface: launching remains human-initiated, and a catalog entry
 //! grants nothing an installed CLI does not already have.
 
 use std::collections::BTreeMap;
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -22,7 +29,10 @@ use crate::workspace::atomic::atomic_write_json;
 pub const AGENT_CATALOG_SCHEMA_VERSION: u32 = 1;
 
 /// Preset launch entries. `id` doubles as the terminal session's `agentId`,
-/// so these must stay stable once shipped. Beside the three agent CLIs sits
+/// so these must stay stable once shipped. A new one should contain a
+/// character `validate_id` refuses, like the underscore in `antigravity_cli`:
+/// a user may long since have added the same CLI by hand under the obvious id,
+/// and two entries must never share one. Beside the agent CLIs sits
 /// `shell` (D70): not an agent but a plain interactive shell, so a user can
 /// open a normal terminal in a workspace without leaving the app — same PTY
 /// machinery, no resume, no hub-identity semantics. The command a built-in
@@ -31,16 +41,25 @@ pub const AGENT_CATALOG_SCHEMA_VERSION: u32 = 1;
 pub const BUILTIN_AGENTS: &[(&str, &str)] = &[
     ("claude", "Claude Code"),
     ("codex", "Codex CLI"),
+    ("antigravity_cli", "Antigravity CLI"),
     ("gemini", "Gemini CLI"),
     ("shell", "Shell"),
 ];
 
+/// Presets listed only on a machine that has them (D182). Google moved
+/// personal accounts from Gemini CLI to Antigravity CLI in June 2026; it stays
+/// a preset for the organizations still on it, because only presets can resume
+/// a conversation, but nobody else needs a greyed-out button for it.
+const LISTED_WHEN_INSTALLED: &[&str] = &["gemini"];
+
 /// The program a built-in launches. A CLI agent runs a command matching its
-/// id; `shell` (D70) resolves the platform's interactive shell at runtime —
-/// the one place in the app that picks a program by operating system.
-fn builtin_command(id: &str) -> String {
+/// id, except Antigravity, whose command is `agy`; `shell` (D70) resolves the
+/// platform's interactive shell at runtime — the one place in the app that
+/// picks a program by operating system.
+fn builtin_command(id: &str, search_path: &OsStr) -> String {
     match id {
-        "shell" => default_shell(),
+        "shell" => default_shell(search_path),
+        "antigravity_cli" => "agy".to_string(),
         cli => cli.to_string(),
     }
 }
@@ -53,9 +72,9 @@ fn builtin_command(id: &str) -> String {
 /// exist so the entry is never dead on arrival. The returned name is fed to
 /// `resolve_program` like any other command, so both a bare name (`pwsh`) and
 /// an absolute `$SHELL` path resolve correctly.
-fn default_shell() -> String {
+fn default_shell(search_path: &OsStr) -> String {
     if cfg!(windows) {
-        if resolve_program("pwsh").is_some() {
+        if resolve_program("pwsh", search_path).is_some() {
             "pwsh".to_string()
         } else {
             "powershell".to_string()
@@ -69,7 +88,7 @@ fn default_shell() -> String {
         std::env::var("SHELL")
             .ok()
             .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty() && resolve_program(s).is_some())
+            .filter(|s| !s.is_empty() && resolve_program(s, search_path).is_some())
             .unwrap_or_else(|| "/bin/sh".to_string())
     }
 }
@@ -77,19 +96,20 @@ fn default_shell() -> String {
 /// Resume-launch args for the built-in agents (B16-B): the flag/subcommand
 /// that makes the CLI reattach the most recent conversation in its cwd, from
 /// disk, without the original process still running — so a terminal restored
-/// read-only after an app restart can become live again (the Resume action). All
-/// three are cwd-scoped, so no session id is needed (Agent NextUp already spawns
-/// with cwd = workspace root). `None` = no known resume path (every custom
+/// read-only after an app restart can become live again (the Resume action).
+/// All of them are cwd-scoped, so no session id is needed (Agent NextUp already
+/// spawns with cwd = workspace root). `None` = no known resume path (every custom
 /// agent, and any unknown id), in which case resuming is simply not offered.
 ///
-/// The forms differ (verified against each CLI's docs, 2026-07): claude and
-/// gemini take a flag, but codex takes a `resume` *subcommand* that must come
-/// first — which is exactly why a single "append this flag" field would not
-/// cover all three (05 D67). These fully replace the (empty) preset args on a
-/// resume launch rather than appending, so the subcommand lands in position.
+/// The forms differ (verified against each CLI's docs, 2026-07; Antigravity
+/// 2026-12): most take a flag, but codex takes a `resume` *subcommand* that
+/// must come first — which is exactly why a single "append this flag" field
+/// would not cover them all (05 D67). These fully replace the (empty) preset
+/// args on a resume launch rather than appending, so the subcommand lands in
+/// position.
 pub fn builtin_resume_args(agent_id: &str) -> Option<Vec<String>> {
     let args: &[&str] = match agent_id {
-        "claude" => &["--continue"],
+        "claude" | "antigravity_cli" => &["--continue"],
         "codex" => &["resume", "--last"],
         "gemini" => &["--resume"],
         _ => return None,
@@ -146,8 +166,10 @@ pub struct AgentInfo {
     pub resumable: bool,
 }
 
+/// `agents.json` in the app-level directory. The terminal tabs are kept beside
+/// it, so this path decides where those live as well.
 pub fn default_agent_catalog_path() -> Option<PathBuf> {
-    dirs::home_dir().map(|home| home.join(".nextup").join("agents.json"))
+    crate::workspace::layout::app_dir().map(|dir| dir.join("agents.json"))
 }
 
 pub fn load_catalog(path: &Path) -> Result<AgentCatalogFile> {
@@ -172,6 +194,7 @@ fn info(
     args: Vec<String>,
     env: BTreeMap<String, String>,
     builtin: bool,
+    search_path: &OsStr,
 ) -> AgentInfo {
     AgentInfo {
         id: id.to_string(),
@@ -180,17 +203,27 @@ fn info(
         args,
         env,
         builtin,
-        installed: resolve_program(command).is_some(),
+        installed: resolve_program(command, search_path).is_some(),
         resumable: builtin_resume_args(id).is_some(),
     }
 }
 
-/// Presets first (stable order), then customs in file order.
-pub fn list_agents(path: &Path) -> Result<Vec<AgentInfo>> {
+/// What the launch menus and Settings show: presets first (stable order), then
+/// customs in file order. `installed` is answered against `search_path`, a
+/// PATH-formatted directory list.
+pub fn list_agents(path: &Path, search_path: &OsStr) -> Result<Vec<AgentInfo>> {
+    let mut agents = all_agents(path, search_path)?;
+    agents.retain(|a| a.installed || !LISTED_WHEN_INSTALLED.contains(&a.id.as_str()));
+    Ok(agents)
+}
+
+/// Every entry there is, listed or not.
+fn all_agents(path: &Path, search_path: &OsStr) -> Result<Vec<AgentInfo>> {
     let mut agents: Vec<AgentInfo> = BUILTIN_AGENTS
         .iter()
         .map(|(id, title)| {
-            info(id, title, &builtin_command(id), Vec::new(), BTreeMap::new(), true)
+            let command = builtin_command(id, search_path);
+            info(id, title, &command, Vec::new(), BTreeMap::new(), true, search_path)
         })
         .collect();
     for custom in load_catalog(path)?.agents {
@@ -201,13 +234,17 @@ pub fn list_agents(path: &Path) -> Result<Vec<AgentInfo>> {
             custom.args.clone(),
             custom.env.clone(),
             false,
+            search_path,
         ));
     }
     Ok(agents)
 }
 
-pub fn find_agent(path: &Path, id: &str) -> Result<AgentInfo> {
-    list_agents(path)?
+/// One entry by id. Finds the unlisted ones too: a terminal tab left over from
+/// a CLI that has since been removed should say that the CLI is missing, not
+/// that nobody has heard of it.
+pub fn find_agent(path: &Path, id: &str, search_path: &OsStr) -> Result<AgentInfo> {
+    all_agents(path, search_path)?
         .into_iter()
         .find(|a| a.id == id)
         .ok_or_else(|| NextUpError::NotFound(format!("no agent with id {id}")))
@@ -307,36 +344,50 @@ pub fn delete_custom_agent(path: &Path, id: &str) -> Result<()> {
     save(path, file)
 }
 
-/// Locate `name` the way a shell would: PATH walk plus Windows launcher
-/// extensions. Returns the first existing file, so `.cmd` npm shims are
-/// found even though they later need the cmd.exe host to run.
-pub fn resolve_program(name: &str) -> Option<PathBuf> {
+/// Locate `name` the way a shell would: walk `search_path` (PATH-formatted)
+/// and, on Windows, try the launcher extensions. Returns the first existing
+/// file, so `.cmd` npm shims are found even though they later need the cmd.exe
+/// host to run. An absolute `name` is checked where it is.
+pub fn resolve_program(name: &str, search_path: &OsStr) -> Option<PathBuf> {
     let direct = Path::new(name);
     if direct.is_absolute() {
-        return candidate_file(direct);
+        return candidate_file(direct, cfg!(windows));
     }
-    let path_var = std::env::var_os("PATH")?;
-    std::env::split_paths(&path_var)
+    std::env::split_paths(search_path)
         .filter(|dir| !dir.as_os_str().is_empty())
-        .find_map(|dir| candidate_file(&dir.join(name)))
+        .find_map(|dir| candidate_file(&dir.join(name), cfg!(windows)))
 }
 
-fn candidate_file(candidate: &Path) -> Option<PathBuf> {
-    if candidate.is_file() {
-        return Some(candidate.to_path_buf());
-    }
-    for ext in ["exe", "cmd", "bat", "com"] {
-        let with_ext = candidate.with_extension(ext);
-        if with_ext.is_file() {
-            return Some(with_ext);
+/// The file `candidate` names, if it is there.
+///
+/// Windows cannot start a file without an extension, and npm installs one
+/// right beside the real launcher (`codex`, a shell script for Git Bash, next
+/// to `codex.cmd`). So there the extensions come first, and the bare name only
+/// counts when it already carries one. Everywhere else the bare name is the
+/// program and an extension means nothing.
+fn candidate_file(candidate: &Path, windows: bool) -> Option<PathBuf> {
+    if !windows || candidate.extension().is_some() {
+        if candidate.is_file() {
+            return Some(candidate.to_path_buf());
+        }
+        if !windows {
+            return None;
         }
     }
-    None
+    ["exe", "cmd", "bat", "com"]
+        .iter()
+        .map(|ext| candidate.with_extension(ext))
+        .find(|with_ext| with_ext.is_file())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The test process's own PATH: enough for programs every machine has.
+    fn system_path() -> std::ffi::OsString {
+        std::env::var_os("PATH").expect("PATH is set where tests run")
+    }
 
     fn catalog_path(dir: &tempfile::TempDir) -> PathBuf {
         dir.path().join("agents.json")
@@ -355,16 +406,49 @@ mod tests {
     #[test]
     fn missing_file_lists_exactly_the_presets() {
         let dir = tempfile::tempdir().unwrap();
-        let agents = list_agents(&catalog_path(&dir)).unwrap();
+        let agents = all_agents(&catalog_path(&dir), &system_path()).unwrap();
         assert_eq!(agents.len(), BUILTIN_AGENTS.len());
         assert!(agents.iter().all(|a| a.builtin));
         assert!(agents.iter().all(|a| a.env.is_empty()), "presets carry no env");
         assert_eq!(agents[0].id, "claude");
     }
 
-    /// B16-B: each built-in resumes with its own form — claude/gemini a flag,
-    /// codex a `resume` subcommand that must come first — and unknown/custom
-    /// ids have no resume path.
+    /// D182: Gemini CLI is offered only where it is installed, but a tab left
+    /// over from it is still recognised after it is gone.
+    #[test]
+    fn gemini_is_listed_only_where_it_is_installed() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = catalog_path(&dir);
+        let bin = dir.path().join("bin");
+        std::fs::create_dir(&bin).unwrap();
+        let ids = || -> Vec<String> {
+            list_agents(&path, bin.as_os_str()).unwrap().into_iter().map(|a| a.id).collect()
+        };
+        assert_eq!(ids(), ["claude", "codex", "antigravity_cli", "shell"]);
+        assert!(find_agent(&path, "gemini", bin.as_os_str()).unwrap().resumable);
+
+        std::fs::write(bin.join(if cfg!(windows) { "gemini.cmd" } else { "gemini" }), "").unwrap();
+        assert_eq!(ids(), ["claude", "codex", "antigravity_cli", "gemini", "shell"]);
+    }
+
+    /// D182: the command is not the product's name, and a user's own entry for
+    /// the same CLI keeps working beside the preset.
+    #[test]
+    fn antigravity_runs_agy_and_cannot_collide_with_a_custom_entry() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = catalog_path(&dir);
+        assert_eq!(find_agent(&path, "antigravity_cli", &system_path()).unwrap().command, "agy");
+        for id in ["antigravity", "agy", "antigravity-cli"] {
+            save_custom_agent(&path, custom(id)).unwrap();
+            assert!(!find_agent(&path, id, &system_path()).unwrap().builtin);
+        }
+        let err = save_custom_agent(&path, custom("antigravity_cli")).unwrap_err();
+        assert_eq!(err.kind(), "invalid_input");
+    }
+
+    /// B16-B: each built-in resumes with its own form — most a flag, codex a
+    /// `resume` subcommand that must come first — and unknown/custom ids have
+    /// no resume path.
     #[test]
     fn builtin_resume_args_are_per_agent_and_none_for_others() {
         assert_eq!(builtin_resume_args("claude"), Some(vec!["--continue".to_string()]));
@@ -373,13 +457,14 @@ mod tests {
             Some(vec!["resume".to_string(), "--last".to_string()]),
             "codex resume is a subcommand, positioned first"
         );
+        assert_eq!(builtin_resume_args("antigravity_cli"), Some(vec!["--continue".to_string()]));
         assert_eq!(builtin_resume_args("gemini"), Some(vec!["--resume".to_string()]));
         assert_eq!(builtin_resume_args("mytool"), None, "custom/unknown agents have no resume");
     }
 
     /// B16-B / D70: `resumable` is computed, so the GUI reads one source of
     /// truth instead of re-listing the built-in ids (which has drifted before,
-    /// D63). The three CLI presets resume; the built-in `shell` (a plain
+    /// D63). The CLI presets resume; the built-in `shell` (a plain
     /// terminal, no conversation to reattach) and every custom agent do not —
     /// so "built-in" alone no longer implies "resumable".
     #[test]
@@ -387,8 +472,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = catalog_path(&dir);
         save_custom_agent(&path, custom("mytool")).unwrap();
-        let agents = list_agents(&path).unwrap();
-        for id in ["claude", "codex", "gemini"] {
+        let agents = all_agents(&path, &system_path()).unwrap();
+        for id in ["claude", "codex", "antigravity_cli", "gemini"] {
             assert!(
                 agents.iter().find(|a| a.id == id).unwrap().resumable,
                 "CLI preset {id} is resumable"
@@ -411,7 +496,7 @@ mod tests {
     #[test]
     fn builtin_shell_is_present_installed_and_not_resumable() {
         let dir = tempfile::tempdir().unwrap();
-        let shell = list_agents(&catalog_path(&dir))
+        let shell = list_agents(&catalog_path(&dir), &system_path())
             .unwrap()
             .into_iter()
             .find(|a| a.id == "shell")
@@ -431,7 +516,7 @@ mod tests {
         save_custom_agent(&path, custom("plain")).unwrap();
         let raw = std::fs::read_to_string(&path).unwrap();
         assert!(!raw.contains("\"env\""), "empty env must not be serialized, got: {raw}");
-        assert!(find_agent(&path, "plain").unwrap().env.is_empty());
+        assert!(find_agent(&path, "plain", &system_path()).unwrap().env.is_empty());
 
         // With env → survives the roundtrip, trimmed; blank-key rows dropped.
         let mut withenv = custom("local-claude");
@@ -440,7 +525,7 @@ mod tests {
             ("   ".to_string(), "orphan".to_string()),
         ]);
         save_custom_agent(&path, withenv).unwrap();
-        let got = find_agent(&path, "local-claude").unwrap();
+        let got = find_agent(&path, "local-claude", &system_path()).unwrap();
         assert_eq!(got.env.len(), 1, "blank-key row is dropped");
         assert_eq!(got.env.get("ANTHROPIC_BASE_URL").unwrap(), "http://localhost:8080");
     }
@@ -466,7 +551,7 @@ mod tests {
         let path = catalog_path(&dir);
         save_custom_agent(&path, custom("my-cli")).unwrap();
 
-        let agents = list_agents(&path).unwrap();
+        let agents = all_agents(&path, &system_path()).unwrap();
         assert_eq!(agents.len(), BUILTIN_AGENTS.len() + 1);
         let mine = agents.iter().find(|a| a.id == "my-cli").unwrap();
         assert!(!mine.builtin);
@@ -476,12 +561,12 @@ mod tests {
         let mut edited = custom("my-cli");
         edited.title = "Renamed".into();
         save_custom_agent(&path, edited).unwrap();
-        let agents = list_agents(&path).unwrap();
+        let agents = all_agents(&path, &system_path()).unwrap();
         assert_eq!(agents.len(), BUILTIN_AGENTS.len() + 1);
-        assert_eq!(find_agent(&path, "my-cli").unwrap().title, "Renamed");
+        assert_eq!(find_agent(&path, "my-cli", &system_path()).unwrap().title, "Renamed");
 
         delete_custom_agent(&path, "my-cli").unwrap();
-        assert_eq!(list_agents(&path).unwrap().len(), BUILTIN_AGENTS.len());
+        assert_eq!(all_agents(&path, &system_path()).unwrap().len(), BUILTIN_AGENTS.len());
         assert_eq!(delete_custom_agent(&path, "my-cli").unwrap_err().kind(), "not_found");
     }
 
@@ -514,7 +599,7 @@ mod tests {
         let mut gappy = custom("ok");
         gappy.args = vec!["  ".into(), "--real".into()];
         save_custom_agent(&path, gappy).unwrap();
-        assert_eq!(find_agent(&path, "ok").unwrap().args, vec!["--real".to_string()]);
+        assert_eq!(find_agent(&path, "ok", &system_path()).unwrap().args, vec!["--real".to_string()]);
     }
 
     #[test]
@@ -529,8 +614,45 @@ mod tests {
         ghost.command = "definitely-not-a-real-command-nextup".into();
         save_custom_agent(&path, ghost).unwrap();
 
-        let agents = list_agents(&path).unwrap();
+        let agents = list_agents(&path, &system_path()).unwrap();
         assert!(agents.iter().find(|a| a.id == "real-cli").unwrap().installed);
         assert!(!agents.iter().find(|a| a.id == "ghost-cli").unwrap().installed);
+    }
+
+    /// The bug behind D181: the answer must come from the PATH handed in, so
+    /// a CLI installed after the app started is found on the next look, and
+    /// one the app's own PATH never listed is found at all.
+    #[test]
+    fn install_probe_follows_the_path_it_is_given() {
+        let dir = tempfile::tempdir().unwrap();
+        let bin = dir.path().join("bin");
+        std::fs::create_dir(&bin).unwrap();
+        let claude = |search: &OsStr| {
+            find_agent(&catalog_path(&dir), "claude", search).unwrap().installed
+        };
+        assert!(!claude(bin.as_os_str()), "nothing is installed there yet");
+
+        let file = bin.join(if cfg!(windows) { "claude.exe" } else { "claude" });
+        std::fs::write(&file, "").unwrap();
+        assert!(claude(bin.as_os_str()), "installed since, and seen without a restart");
+        assert!(!claude(OsStr::new("")), "only the given PATH counts");
+        assert_eq!(resolve_program("claude", bin.as_os_str()), Some(file));
+    }
+
+    /// npm puts `codex` (a shell script) and `codex.cmd` side by side. Windows
+    /// can only start the second; everywhere else the first is the program.
+    #[test]
+    fn windows_prefers_a_launcher_over_an_extensionless_script() {
+        let dir = tempfile::tempdir().unwrap();
+        let bare = dir.path().join("codex");
+        std::fs::write(&bare, "").unwrap();
+        assert_eq!(candidate_file(&bare, false), Some(bare.clone()));
+        assert_eq!(candidate_file(&bare, true), None, "Windows cannot start it");
+
+        let shim = dir.path().join("codex.cmd");
+        std::fs::write(&shim, "").unwrap();
+        assert_eq!(candidate_file(&bare, true), Some(shim.clone()));
+        assert_eq!(candidate_file(&shim, true), Some(shim), "a full name is taken as is");
+        assert_eq!(candidate_file(&bare, false), Some(bare), "Unix ignores extensions");
     }
 }

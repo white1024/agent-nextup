@@ -5,6 +5,7 @@ import { listen } from "@tauri-apps/api/event";
 
 import { api, errorMessage } from "../../api";
 import { useGuardedMutation } from "../../hooks";
+import { useAgentCatalog } from "../../hooks/useAgentCatalog";
 import { useProjectsActivity } from "../../hooks/useProjectsActivity";
 import EmptyState from "../../components/EmptyState";
 import ErrorBar from "../../components/ErrorBar";
@@ -35,7 +36,7 @@ import {
   setConsoleWide,
 } from "../../lib/prefs";
 import { sessionLabel, shortName, waitKey, waitingKeys } from "../../lib/sessions";
-import type { AgentInfo, TerminalSessionMeta, WorkspaceOverview } from "../../types";
+import type { TerminalSessionMeta, WorkspaceOverview } from "../../types";
 import { TerminalPane, dockBackSession, popOutSession, reviveSession } from "../Terminal";
 import { fadeOutPicture, launchLight, layoutOf, settleLayout, type Layout } from "./motion";
 
@@ -170,7 +171,6 @@ interface PendingLaunch {
 export default function AgentSessions({ sessions, overview, onOpen, onSessionsChanged }: Props) {
   const { t } = useTranslation();
   const [selected, setSelected] = useState<number | null>(null);
-  const [agents, setAgents] = useState<AgentInfo[]>([]);
   const [launchRoot, setLaunchRoot] = useState<string>("");
   const [identity, setIdentity] = useState(() => recentIdentities()[0] ?? "");
   const [knownIdentities, setKnownIdentities] = useState<string[]>(() => recentIdentities());
@@ -183,6 +183,7 @@ export default function AgentSessions({ sessions, overview, onOpen, onSessionsCh
   /** List (and hub) folded away so the pane has the whole page. */
   const [wide, setWide] = useState(() => consoleWide());
   const [error, setError] = useState<string | null>(null);
+  const { agents, recheck: recheckAgents } = useAgentCatalog(setError);
   const { busy, run } = useGuardedMutation(setError);
   const [enter, setEnter] = useState(true);
   /** Chips kept back until the launch light lands on them. */
@@ -234,13 +235,6 @@ export default function AgentSessions({ sessions, overview, onOpen, onSessionsCh
     waiting: waitSet.has(waitKey(s.root, s.identity)),
   }));
   const hubState: HubState = sessions === null ? "loading" : running.length === 0 ? "empty" : "live";
-
-  useEffect(() => {
-    api
-      .agentCatalogList()
-      .then(setAgents)
-      .catch((e) => setError(errorMessage(e)));
-  }, []);
 
   // Keep the launcher on a project the picker lists (see `launchTarget`),
   // seeded with one that already has a session.
@@ -473,7 +467,7 @@ export default function AgentSessions({ sessions, overview, onOpen, onSessionsCh
     const state = reviving[s.id];
     if (state === "loading") return rest(<TermCard title={t("term.resuming")} />);
     const resumable =
-      s.status === "restored" && agents.some((a) => a.id === s.agentId && a.resumable);
+      s.status === "restored" && (agents ?? []).some((a) => a.id === s.agentId && a.resumable);
     if (resumable) {
       const failed = typeof state === "object";
       return rest(
@@ -523,7 +517,7 @@ export default function AgentSessions({ sessions, overview, onOpen, onSessionsCh
   /** The CLI buttons, for the bar on top and for a group's own row. The bar's
    *  carry ▷; a group's carry names only (spec 40 keeps the two that way). */
   function agentButtons(root: string, withIcon: boolean) {
-    return agents.map((agent) => (
+    return (agents ?? []).map((agent) => (
       <button
         key={agent.id}
         className="btn btn-small"
@@ -563,7 +557,7 @@ export default function AgentSessions({ sessions, overview, onOpen, onSessionsCh
       {/* Launcher. Identity applies to the *next* launch, exactly as in the
           workspace terminal — same control, same placement relative to the
           agent buttons, so the two surfaces do not teach different habits. */}
-      <div className="panel lb">
+      <div className="panel lb" onPointerEnter={recheckAgents}>
         <span className="lb-l">
           <label htmlFor="agents-launch-root">{t("agentsView.launchIn")}</label>
           <InfoTip label={t("term.manageLabel")}>{t("term.manageAgents")}</InfoTip>
@@ -628,6 +622,7 @@ export default function AgentSessions({ sessions, overview, onOpen, onSessionsCh
                 {launchOpen === root && (
                   <div
                     className="ag-launch"
+                    onPointerEnter={recheckAgents}
                     ref={(el) => {
                       if (el) launchRows.current.set(root, el);
                       else launchRows.current.delete(root);

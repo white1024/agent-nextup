@@ -43,11 +43,18 @@ mod tests {
 
     /// Files that build a `Command` and are allowed not to suppress the
     /// window, with the reason. Keep this list short and justified.
-    const EXEMPT: &[(&str, &str)] = &[(
-        "src-tauri/src/terminal.rs",
-        "the only Command there is a #[cfg(test)] tasklist probe; the real \
-         terminal children go through ConPTY",
-    )];
+    const EXEMPT: &[(&str, &str)] = &[
+        (
+            "src-tauri/src/terminal.rs",
+            "the only Command there is a #[cfg(test)] tasklist probe; the real \
+             terminal children go through ConPTY",
+        ),
+        (
+            "src-tauri/src/launch_env.rs",
+            "the login shell it asks for PATH is #[cfg(unix)]; Windows reads \
+             the registry and starts nothing",
+        ),
+    ];
 
     /// A new spawn site is invisible until someone runs the packaged app on
     /// Windows and sees a console flash — the app has no console of its own,

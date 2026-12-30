@@ -1,7 +1,13 @@
 use std::path::{Path, PathBuf};
 
-/// The app-level directory holding structures that span workspaces:
-/// `registry.json` (D45) and `teams.json` (D48), plus their shared `.mutex`.
+/// The app-level directory holding everything that spans workspaces:
+/// `registry.json` (D45) and `teams.json` (D48) with their shared `.mutex`,
+/// `agents.json` (D50), `templates/` (D43) and `terminals/` (B16-A).
+///
+/// **The only place that may turn the home directory into `~/.nextup`.** A
+/// file that resolves there on its own ignores the override below, and a
+/// scratch copy of the app then reads and deletes the real one (D183);
+/// `tests/app_dir_override.rs` holds every default path to this.
 ///
 /// `NEXTUP_APP_DIR` overrides the default `~/.nextup`. That exists because
 /// D116 gave the hub app-level write access: anything exercising those tools

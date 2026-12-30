@@ -37,7 +37,7 @@ Any body of work — software, research, a side business, life planning — into
 A new project runs **ongoing**: work arrives as tasks and gets done one by one, with no phases to advance, and the workflow template supplies the working instructions an agent follows — for example, what to do when a request is still vague and what to check before calling a task done. **When a project has clear stages and an end point**, you can opt in to running it **staged** instead: it moves through the template's phases (the generic one runs plan → execute → review → retrospect), each closed by **exit gates** the engine evaluates against real state. Either way is switchable later from the project's settings.
 
 > [!NOTE]
-> Agent NextUp is not an agent and has no cloud backend. It is the management layer; execution belongs to whichever agent you already use — Claude Code, Codex CLI, Gemini CLI, or you.
+> Agent NextUp is not an agent and has no cloud backend. It is the management layer; execution belongs to whichever agent you already use — Claude Code, Codex CLI, Antigravity CLI, or you.
 
 ## Features
 

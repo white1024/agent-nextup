@@ -213,7 +213,9 @@ export const api = {
   deleteCustomTemplate: (id: string) =>
     invoke<TemplateSummary[]>("delete_custom_template", { id, lang: i18n.language }),
 
-  agentCatalogList: () => invoke<AgentInfo[]>("agent_catalog_list"),
+  /** `refresh` reads the user's PATH again first, which can take seconds. */
+  agentCatalogList: (refresh: boolean) =>
+    invoke<AgentInfo[]>("agent_catalog_list", { refresh }),
   agentCatalogSave: (agent: CustomAgent) =>
     invoke<AgentInfo[]>("agent_catalog_save", { agent }),
   agentCatalogDelete: (id: string) => invoke<AgentInfo[]>("agent_catalog_delete", { id }),

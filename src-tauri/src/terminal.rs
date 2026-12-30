@@ -27,6 +27,8 @@ use portable_pty::{native_pty_system, Child, ChildKiller, CommandBuilder, Master
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter};
 
+use crate::launch_env;
+
 /// Emitted for every chunk of PTY output. Payload: `TerminalOutputPayload`.
 /// The frontend feeds `data` to xterm.js only while that session's view is
 /// mounted; the Rust-side scrollback buffer is the source for remounts.
@@ -158,7 +160,7 @@ struct PersistedSession {
 
 /// `~/.nextup/terminals/` — one JSON file per persisted session (B16-A),
 /// beside agents.json / teams.json / registry.json. Derived from the agent
-/// catalog path so it needs no extra home-dir plumbing.
+/// catalog path, so it moves with it when `NEXTUP_APP_DIR` is set (D183).
 pub fn default_persist_dir() -> Option<PathBuf> {
     let catalog = agent_catalog::default_agent_catalog_path()?;
     catalog.parent().map(|dir| dir.join("terminals"))
@@ -320,7 +322,8 @@ impl TerminalManager {
         let catalog = agent_catalog::default_agent_catalog_path().ok_or_else(|| {
             NextUpError::NotFound("cannot resolve the home directory for agents.json".into())
         })?;
-        let agent = agent_catalog::find_agent(&catalog, agent_id)?;
+        let agent =
+            agent_catalog::find_agent(&catalog, agent_id, &launch_env::settled_search_path())?;
         let identity = sanitize_identity(identity)?;
         let (program, args_owned, env) = resolve_spawn(&agent, &identity, resume)?;
         let args: Vec<&str> = args_owned.iter().map(String::as_str).collect();
@@ -331,9 +334,10 @@ impl TerminalManager {
     /// Split from `launch` so tests can drive the full session lifecycle
     /// with a stock executable instead of an installed agent CLI.
     ///
-    /// `env` (D56) is applied on top of the inherited process environment —
-    /// portable-pty seeds the child env from the current process, so these
-    /// only add or override (e.g. `ANTHROPIC_BASE_URL` for a local endpoint).
+    /// `env` (D56) is applied on top of the environment every terminal child
+    /// starts from — the app's own plus what `launch_env::apply` adds (D181) —
+    /// so these only add or override (e.g. `ANTHROPIC_BASE_URL` for a local
+    /// endpoint).
     #[allow(clippy::too_many_arguments)]
     fn launch_program(
         self: &Arc<Self>,
@@ -417,7 +421,8 @@ impl TerminalManager {
         let catalog = agent_catalog::default_agent_catalog_path().ok_or_else(|| {
             NextUpError::NotFound("cannot resolve the home directory for agents.json".into())
         })?;
-        let agent = agent_catalog::find_agent(&catalog, &agent_id)?;
+        let agent =
+            agent_catalog::find_agent(&catalog, &agent_id, &launch_env::settled_search_path())?;
         let (program, args_owned, env) = resolve_spawn(&agent, &identity, true)?;
         let args: Vec<&str> = args_owned.iter().map(String::as_str).collect();
         self.revive_program(id, &root, &program, &args, &env)
@@ -808,6 +813,7 @@ fn open_pty_and_spawn(
     for arg in args {
         cmd.arg(arg);
     }
+    launch_env::apply(&mut cmd, &launch_env::settled_search_path());
     for (key, value) in env {
         cmd.env(key, value);
     }
@@ -836,12 +842,16 @@ fn resolve_spawn(
     identity: &Option<String>,
     resume: bool,
 ) -> Result<(PathBuf, Vec<String>, BTreeMap<String, String>)> {
-    let program = resolve_program(&agent.command).ok_or_else(|| {
-        NextUpError::Terminal(format!(
-            "`{}` was not found on PATH — is {} installed?",
-            agent.command, agent.title
-        ))
-    })?;
+    // Read PATH again before giving up: the CLI may have been installed into a
+    // directory that was added after the last look.
+    let program = resolve_program(&agent.command, &launch_env::settled_search_path())
+        .or_else(|| resolve_program(&agent.command, &launch_env::refresh_search_path()))
+        .ok_or_else(|| {
+            NextUpError::Terminal(format!(
+                "`{}` was not found on PATH — is {} installed?",
+                agent.command, agent.title
+            ))
+        })?;
     let mut env = agent.env.clone();
     if let Some(name) = identity {
         env.insert(NEXTUP_AGENT_VAR.to_string(), name.clone());
@@ -1243,7 +1253,7 @@ mod tests {
 
     #[cfg(windows)]
     fn cmd_exe() -> PathBuf {
-        resolve_program("cmd").expect("cmd.exe is always on PATH on Windows")
+        resolve_program("cmd", &launch_env::known_search_path()).expect("cmd.exe is always on PATH on Windows")
     }
 
     /// Terminal queries ConPTY may send and then wait on, with the reply
@@ -1254,7 +1264,6 @@ mod tests {
     /// asked a question nobody answered; the other replies are the queries a
     /// newer conhost is known to send (attributes, colours). Every one is
     /// answered each time it appears, not just the first.
-    #[cfg(windows)]
     const TERMINAL_REPLIES: &[(&str, &str)] = &[
         ("\x1b[6n", "\x1b[1;1R"),
         ("\x1b[c", "\x1b[?1;2c"),
@@ -1267,7 +1276,6 @@ mod tests {
     /// the terminal for [`TERMINAL_REPLIES`]. The output and every query
     /// answered go to stderr, so a failure shows what the shell was waiting on
     /// instead of only that it never exited.
-    #[cfg(windows)]
     fn drain_until_exit(
         mgr: &Arc<TerminalManager>,
         id: u64,
@@ -1450,7 +1458,8 @@ mod tests {
     fn powershell_round_trip_renders_command_output() {
         let (mgr, rx) = channel_manager();
         let tmp = tempfile::tempdir().expect("tempdir");
-        let ps = resolve_program("powershell").expect("powershell is on PATH on Windows");
+        let ps = resolve_program("powershell", &launch_env::known_search_path())
+            .expect("powershell is on PATH on Windows");
         let meta = mgr
             .launch_program(
                 tmp.path(),
@@ -1465,6 +1474,36 @@ mod tests {
         let (output, exit) = drain_until_exit(&mgr, meta.id, &rx, Duration::from_secs(20));
         assert!(exit.is_some(), "powershell must exit; output so far: {output:?}");
         assert!(output.contains("61234"), "expected evaluated output, got: {output:?}");
+    }
+
+    /// D181, end to end: a program started in the PTY is told which terminal
+    /// it is in, gets a character set and gets the search path — none of
+    /// which an app opened from the Finder has to pass on. A catalog entry's
+    /// own variables still win.
+    #[test]
+    #[cfg(unix)]
+    fn a_unix_child_gets_a_terminal_environment() {
+        let (mgr, rx) = channel_manager();
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let script = "echo \"[$TERM][$COLORTERM][$LC_ALL$LC_CTYPE$LANG][$PATH]\"";
+        let run = |env: &BTreeMap<String, String>| {
+            let sh = Path::new("/bin/sh");
+            let meta = mgr
+                .launch_program(tmp.path(), "test", "Test", None, sh, &["-c", script], env)
+                .expect("spawn sh");
+            let (output, exit) = drain_until_exit(&mgr, meta.id, &rx, Duration::from_secs(20));
+            assert!(exit.is_some(), "sh must exit; output so far: {output:?}");
+            output
+        };
+
+        let output = run(&BTreeMap::new());
+        assert!(output.contains("[xterm-256color][truecolor]["), "got: {output:?}");
+        assert!(!output.contains("[][/"), "a character set is always there: {output:?}");
+        let installer_dir = std::env::home_dir().expect("home").join(".local/bin");
+        assert!(output.contains(&*installer_dir.to_string_lossy()), "got: {output:?}");
+
+        let own = BTreeMap::from([("PATH".to_string(), "/only/this".to_string())]);
+        assert!(run(&own).contains("[/only/this]"));
     }
 
     /// D70: launching the built-in `shell` brings up a real interactive shell

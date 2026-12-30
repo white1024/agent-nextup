@@ -1,5 +1,6 @@
 mod commands;
 mod git;
+mod launch_env;
 mod mcp_deploy;
 mod term_paths;
 mod terminal;
@@ -43,6 +44,8 @@ pub fn run() {
                 None => terminal::TerminalManager::new(sink),
             };
             app.manage(TerminalState(mgr));
+            // Ask for the user's PATH now, so the first launch rarely waits.
+            std::thread::spawn(launch_env::settled_search_path);
             Ok(())
         })
         // The native caption, in the app's colours and without the icon and

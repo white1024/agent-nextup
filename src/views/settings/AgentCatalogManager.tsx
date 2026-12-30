@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { useTranslation } from "react-i18next";
 
 import { api, errorMessage } from "../../api";
 import { useFlash, useGuardedMutation } from "../../hooks";
+import { useAgentCatalog } from "../../hooks/useAgentCatalog";
 import ConfirmDanger from "../../components/ConfirmDanger";
 import EmptyState from "../../components/EmptyState";
 import FlashBar from "../../components/FlashBar";
@@ -53,25 +54,18 @@ export default function AgentCatalogManager() {
   // unconditionally, so a resolved list is never empty. An
   // `agents.length === 0` empty state can therefore only ever mean "not read
   // yet" or "the read failed", never "you have no agents".
-  const [agents, setAgents] = useState<AgentInfo[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const { agents, adopt } = useAgentCatalog(setError);
   const [draft, setDraft] = useState<CustomAgent | null>(null);
   // Raw editing buffer for the env field so partial lines (mid-typing a
   // KEY before its `=`) survive; parsed to a map only on save.
   const [envText, setEnvText] = useState("");
   const [creating, setCreating] = useState(false);
   const [confirmingDelete, setConfirmingDelete] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
   const { busy: saving, run: runSave } = useGuardedMutation(setError);
   const { flash, showFlash } = useFlash(3000);
   const listRef = useRef<HTMLDivElement>(null);
   const formRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    api
-      .agentCatalogList()
-      .then(setAgents)
-      .catch((e) => setError(errorMessage(e)));
-  }, []);
 
   function openEditor(agent: AgentInfo | null) {
     setError(null);
@@ -116,7 +110,7 @@ export default function AgentCatalogManager() {
       });
       const land = closeIntoRow(formRef.current);
       flushSync(() => {
-        setAgents(next);
+        adopt(next);
         setDraft(null);
       });
       const row = listRef.current?.querySelector<HTMLElement>(`[data-row="${CSS.escape(id)}"]`) ?? null;
@@ -155,7 +149,7 @@ export default function AgentCatalogManager() {
       const list = listRef.current;
       const before = rowTops(list);
       await fadeRowsOut([list?.querySelector<HTMLElement>(`[data-row="${CSS.escape(id)}"]`) ?? null]);
-      flushSync(() => setAgents(next));
+      flushSync(() => adopt(next));
       slideRows(list, before, { duration: 340, easing: EASE_OUT });
       showFlash(t("agents.deleted"));
     } catch (e) {

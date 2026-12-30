@@ -150,10 +150,11 @@ pub fn built_in_templates(lang: TemplateLang) -> Result<&'static [WorkflowTempla
     Ok(cache.get().map(|v| v.as_slice()).unwrap_or(&[]))
 }
 
-/// Default location for user-authored templates: `~/.nextup/templates/*.json`.
+/// Default location for user-authored templates: `templates/*.json` in the
+/// app-level directory (`~/.nextup` unless `NEXTUP_APP_DIR` says otherwise).
 /// Dropping a JSON file there adds a project type — no recompile.
 pub fn default_custom_dir() -> Option<PathBuf> {
-    dirs::home_dir().map(|home| home.join(".nextup").join("templates"))
+    crate::workspace::layout::app_dir().map(|dir| dir.join("templates"))
 }
 
 /// Load user templates from a directory. Invalid files are skipped (returned

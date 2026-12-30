@@ -35,6 +35,7 @@ use nextup_core::workspace::templates::{self, TemplateSummary, WorkflowTemplate}
 use nextup_core::workspace::workflow::{self, WorkflowStatus};
 use tauri::{AppHandle, Emitter};
 
+use crate::launch_env;
 use crate::terminal::{TerminalBuffer, TerminalManager, TerminalSessionMeta};
 use crate::watcher::{self, WatcherGuard};
 
@@ -1698,9 +1699,21 @@ fn agent_catalog_path() -> CmdResult<PathBuf> {
 
 /// Launchable agent CLIs — presets plus custom entries, each with a live
 /// PATH probe (`installed`) so launch menus grey out missing CLIs.
+///
+/// `refresh` reads the user's PATH again first (D181), which on macOS and
+/// Linux waits for their shell to start. Without it the answer is immediate
+/// and uses the PATH as last read.
 #[tauri::command]
-pub async fn agent_catalog_list() -> CmdResult<Vec<AgentInfo>> {
-    blocking(move || agent_catalog::list_agents(&agent_catalog_path()?)).await
+pub async fn agent_catalog_list(refresh: bool) -> CmdResult<Vec<AgentInfo>> {
+    blocking(move || {
+        let search_path = if refresh {
+            launch_env::refresh_search_path()
+        } else {
+            launch_env::known_search_path()
+        };
+        agent_catalog::list_agents(&agent_catalog_path()?, &search_path)
+    })
+    .await
 }
 
 /// Create or edit a custom agent CLI entry (app-level settings surface).
@@ -1709,7 +1722,7 @@ pub async fn agent_catalog_save(agent: CustomAgent) -> CmdResult<Vec<AgentInfo>>
     blocking(move || {
         let path = agent_catalog_path()?;
         agent_catalog::save_custom_agent(&path, agent)?;
-        agent_catalog::list_agents(&path)
+        agent_catalog::list_agents(&path, &launch_env::known_search_path())
     })
     .await
 }
@@ -1719,7 +1732,7 @@ pub async fn agent_catalog_delete(id: String) -> CmdResult<Vec<AgentInfo>> {
     blocking(move || {
         let path = agent_catalog_path()?;
         agent_catalog::delete_custom_agent(&path, &id)?;
-        agent_catalog::list_agents(&path)
+        agent_catalog::list_agents(&path, &launch_env::known_search_path())
     })
     .await
 }

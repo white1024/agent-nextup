@@ -13,6 +13,7 @@ import "@xterm/xterm/css/xterm.css";
 
 import { api, errorMessage } from "../api";
 import { useGuardedMutation } from "../hooks";
+import { useAgentCatalog } from "../hooks/useAgentCatalog";
 import { baseName } from "../lib/format";
 import EmptyState from "../components/EmptyState";
 import ErrorBar from "../components/ErrorBar";
@@ -95,6 +96,10 @@ const TERM_FONT_FALLBACK = "'Cascadia Mono', Consolas, 'Courier New', monospace"
  *  globally unique and never reused, so this never needs pruning. */
 const attemptedRevive = new Set<number>();
 
+/** One stable empty list while the catalog has not answered, so effects that
+ *  depend on `agents` do not run on every render. */
+const NO_AGENTS: AgentInfo[] = [];
+
 /** Workspace terminal view (D50): tabs of PTY sessions launched in this
  *  workspace root. The processes and their scrollback live in Rust at the
  *  app level — this view is just pixels. Unmounting (switching workspace or
@@ -122,10 +127,11 @@ export default function TerminalView({
   // `null` until the first `terminal_list` resolves (D65) — an empty list and
   // an unanswered read must not render the same "no sessions yet" copy.
   const [sessions, setSessions] = useState<TerminalSessionMeta[] | null>(null);
-  const [agents, setAgents] = useState<AgentInfo[]>([]);
   const [active, setActive] = useState<number | null>(null);
   const [confirmingClose, setConfirmingClose] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const catalog = useAgentCatalog(setError);
+  const agents = catalog.agents ?? NO_AGENTS;
   const { busy: launching, run } = useGuardedMutation(setError);
   // In-flight / failed revives, keyed by session id (D69): a restored tab is
   // either resuming ("loading") or shows a failure card ({ error }); absent =
@@ -228,10 +234,6 @@ export default function TerminalView({
 
   useEffect(() => {
     void reload();
-    api
-      .agentCatalogList()
-      .then(setAgents)
-      .catch((e) => setError(errorMessage(e)));
   }, [reload]);
 
   // Natural exits flip the tab chip; user closes go through closeSession.
@@ -415,7 +417,7 @@ export default function TerminalView({
 
       <ErrorBar error={error} />
 
-      <div className="panel lb">
+      <div className="panel lb" onPointerEnter={catalog.recheck}>
         <span className="lb-l">
           {t("term.launchLabel")}
           <InfoTip label={t("term.manageLabel")}>{t("term.manageAgents")}</InfoTip>
